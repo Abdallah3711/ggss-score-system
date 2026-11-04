@@ -273,6 +273,38 @@ def register_student(name, class_name, gender="", phone=""):
     return sid
 
 
+def register_students(students):
+    students = list(students)
+    if not students:
+        return []
+
+    yy = datetime.now().strftime("%y")
+    prefix = f"{ID_PREFIX}/{yy}/"
+    existing_ids = {
+        row["student_id"]
+        for row in run("SELECT student_id FROM students WHERE student_id LIKE ?",
+                       (prefix + "%",))
+    }
+    seq = len(existing_ids) + 1
+    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    records = []
+    student_ids = []
+    for student in students:
+        while f"{prefix}{seq:04d}" in existing_ids:
+            seq += 1
+        student_id = f"{prefix}{seq:04d}"
+        existing_ids.add(student_id)
+        student_ids.append(student_id)
+        records.append((
+            student_id, student["name"].strip().title(), student["class"],
+            student["gender"], student["phone"], now,
+        ))
+        seq += 1
+
+    run_many("INSERT INTO students VALUES (?,?,?,?,?,?)", records)
+    return student_ids
+
+
 def transfer_student(student_id, target_class):
     return transfer_students([student_id], target_class)
 
@@ -544,6 +576,14 @@ def to_excel(df, sheet="Sheet1"):
     return buf.getvalue()
 
 
+@st.cache_data(show_spinner=False)
+def read_student_upload(file_bytes, file_name):
+    uploaded_file = io.BytesIO(file_bytes)
+    if file_name.lower().endswith(".csv"):
+        return pd.read_csv(uploaded_file)
+    return pd.read_excel(uploaded_file)
+
+
 # ----------------------------------------------------------------------
 # LOGIN
 # ----------------------------------------------------------------------
@@ -701,7 +741,7 @@ def admin_register_student():
                "Optional: gender, phone.")
     up = st.file_uploader("Upload file", type=["csv", "xlsx"])
     if up is not None:
-        df = pd.read_csv(up) if up.name.endswith(".csv") else pd.read_excel(up)
+        df = read_student_upload(up.getvalue(), up.name)
         df.columns = [c.strip().lower() for c in df.columns]
         st.dataframe(df)
         if not {"name", "class"}.issubset(df.columns):
@@ -728,6 +768,10 @@ def admin_register_student():
         if any(duplicate_flags):
             st.warning("Possible duplicates will be skipped automatically. "
                        "Review the matches below before continuing.")
+            st.caption(
+                "A deleted student can be registered again if their row is still "
+                "in this file. Matching names in the same class are treated as duplicates."
+            )
             st.dataframe(
                 review.loc[review["Possible duplicate"]],
                 hide_index=True,
@@ -736,15 +780,27 @@ def admin_register_student():
             st.success("No duplicate name-and-class matches found.")
 
         if st.button("Register new students"):
-            created = []
-            for index, row in upload_rows.iterrows():
-                if duplicate_flags[index]:
-                    continue
-                sid = register_student(
-                    str(row["name"]), row["class"],
-                    str(row.get("gender", "") or ""), str(row.get("phone", "") or ""))
-                created.append({"Student ID": sid, "Name": row["name"],
-                                "Class": row["class"]})
+            selected = upload_rows.loc[
+                [not duplicate for duplicate in duplicate_flags]
+            ]
+            students = []
+            for _, row in selected.iterrows():
+                gender_value = row.get("gender", "")
+                phone_value = row.get("phone", "")
+                gender = "" if pd.isna(gender_value) else str(gender_value)
+                phone = "" if pd.isna(phone_value) else str(phone_value)
+                students.append({
+                    "name": str(row["name"]),
+                    "class": row["class"],
+                    "gender": gender,
+                    "phone": phone,
+                })
+            student_ids = register_students(students)
+            created = [
+                {"Student ID": student_id, "Name": student["name"],
+                 "Class": student["class"]}
+                for student_id, student in zip(student_ids, students)
+            ]
             out = pd.DataFrame(created)
             skipped = len(upload_rows) - len(out)
             st.success(f"Registered {len(out)} student(s); skipped {skipped}.")
@@ -771,8 +827,11 @@ def admin_manage_students():
             duplicates[["student_id", "name", "class_name"]],
             hide_index=True,
         )
-        st.caption("To remove an extra record, select its Student ID below and "
-                   "confirm deletion. Its scores will also be deleted.")
+        st.caption(
+            "Duplicates are records with the same name and class. Deleting one "
+            "record will not remove another matching record; delete each extra "
+            "Student ID. Re-uploading an Excel file can add a deleted student again."
+        )
     st.download_button("Download list (Excel)", to_excel(df), "students.xlsx")
 
     st.subheader("Delete multiple students")
