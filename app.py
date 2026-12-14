@@ -588,20 +588,22 @@ def read_student_upload(file_bytes, file_name):
 # LOGIN
 # ----------------------------------------------------------------------
 def login_page():
-    st.radio("Appearance", ["Colour", "White", "Dark"], horizontal=True,
-             key="appearance", label_visibility="collapsed")
-    _, mid, _ = st.columns([1, 2, 1])
-    with mid:
-        c1, c2, c3 = st.columns([1, 2, 1])
-        with c2:
-            show_badge(250)
-        st.markdown(f"<h1 style='text-align:center; padding-top:0; margin-top:-30px'>{SCHOOL_NAME}</h1>"
-                    "<h4 style='text-align:center'>Score Management System</h4>",
-                    unsafe_allow_html=True)
-        with st.form("login"):
-            username = st.text_input("Username").strip().lower()
-            password = st.text_input("Password", type="password")
-            ok = st.form_submit_button("Log in")
+    with st.container(key="login_view"):
+        st.radio("Appearance", ["Colour", "Dark"], horizontal=True,
+                 key="appearance", label_visibility="collapsed")
+        apply_theme(login_mode=True, mode=st.session_state.appearance)
+        _, mid, _ = st.columns([1, 2, 1])
+        with mid:
+            c1, c2, c3 = st.columns([1, 2, 1])
+            with c2:
+                show_badge(150)
+            st.markdown(f"<h1 style='text-align:center'>{SCHOOL_NAME}</h1>"
+                        "<h4 style='text-align:center'>Score Management System</h4>",
+                        unsafe_allow_html=True)
+            with st.form("login"):
+                username = st.text_input("Username").strip().lower()
+                password = st.text_input("Password", type="password")
+                ok = st.form_submit_button("Log in")
         if ok:
             rows = run("SELECT * FROM users WHERE username=?", (username,))
             if rows and check_pw(password, rows[0]["password_hash"]):
@@ -633,9 +635,7 @@ def teacher_enter_scores(user):
     c3, c4 = st.columns(2)
     labels = [f"{a['class_name']} - {a['subject']}" for a in assigns]
     choice = c3.selectbox("Class and Subject", labels)
-    assessment = c4.selectbox("Assessment", list(ASSESSMENTS))
     class_name, subject = choice.split(" - ", 1)
-    max_score = ASSESSMENTS[assessment]
 
     students = read_df("SELECT student_id, name FROM students WHERE class_name=? "
                        "ORDER BY name", (class_name,))
@@ -644,40 +644,55 @@ def teacher_enter_scores(user):
         return
 
     existing = read_df(
-        "SELECT student_id, score FROM scores WHERE session=? AND term=? "
-        "AND subject=? AND assessment=?", (session, term, subject, assessment))
-    sheet = students.merge(existing, on="student_id", how="left")
-    sheet.columns = ["Student ID", "Student Name", "Score"]
-    sheet["Score"] = pd.to_numeric(sheet["Score"], errors="coerce")
+        "SELECT student_id, assessment, score FROM scores WHERE session=? "
+        "AND term=? AND subject=?", (session, term, subject))
+    sheet = students.rename(columns={
+        "student_id": "Student ID", "name": "Student Name"
+    })
+    for assessment in ASSESSMENTS:
+        scores = existing[existing["assessment"] == assessment].set_index(
+            "student_id")["score"]
+        sheet[assessment] = pd.to_numeric(
+            sheet["Student ID"].map(scores), errors="coerce")
 
-    st.caption(f"{class_name} | {subject} | {assessment} | "
-               f"Maximum score: **{max_score}** | Leave blank if not yet scored "
-               f"(use 0 for absent).")
+    st.caption(f"{class_name} | {subject} | Enter C.A. (max {ASSESSMENTS['CA']}) "
+               f"and Examination (max {ASSESSMENTS['Examination']}) together. "
+               "Leave a cell blank if it has not been scored yet (use 0 for absent).")
+    column_config = {
+        "Student ID": None,
+        "Student Name": st.column_config.TextColumn(disabled=True),
+    }
+    for assessment, max_score in ASSESSMENTS.items():
+        column_config[assessment] = st.column_config.NumberColumn(
+            f"{assessment} (max {max_score})", min_value=0.0,
+            max_value=float(max_score), step=0.5)
     edited = st.data_editor(
         sheet,
         hide_index=True,
         disabled=["Student ID", "Student Name"],
-        column_config={"Score": st.column_config.NumberColumn(
-            f"Score (max {max_score})", min_value=0.0,
-            max_value=float(max_score), step=0.5)},
-        key=f"editor_{session}_{term}_{choice}_{assessment}",
+        column_config=column_config,
+        key=f"editor_{session}_{term}_{choice}",
     )
 
     if st.button("Save Scores", type="primary"):
-        scored = edited.dropna(subset=["Score"])
-        if (scored["Score"] > max_score).any() or (scored["Score"] < 0).any():
-            st.error(f"Scores must be between 0 and {max_score}.")
-            return
+        batch = []
         now = datetime.now().strftime("%Y-%m-%d %H:%M")
-        batch = [(r["Student ID"], session, term, subject, assessment,
-                  float(r["Score"]), user["username"], now)
-                 for _, r in scored.iterrows()]
+        for assessment, max_score in ASSESSMENTS.items():
+            scored = edited.dropna(subset=[assessment])
+            if (scored[assessment] > max_score).any() or (scored[assessment] < 0).any():
+                st.error(f"{assessment} scores must be between 0 and {max_score}.")
+                return
+            batch.extend(
+                (r["Student ID"], session, term, subject, assessment,
+                 float(r[assessment]), user["username"], now)
+                for _, r in scored.iterrows()
+            )
         run_many("""INSERT INTO scores VALUES (?,?,?,?,?,?,?,?)
                     ON CONFLICT(student_id, session, term, subject, assessment)
                     DO UPDATE SET score=excluded.score,
                                   entered_by=excluded.entered_by,
                                   updated_on=excluded.updated_on""", batch)
-        st.success(f"Saved {len(scored)} score(s) for {subject}, {class_name}.")
+        st.success(f"Saved {len(batch)} score(s) for {subject}, {class_name}.")
 
 
 def change_password_page(user):
@@ -1350,10 +1365,6 @@ def main():
     init_db_once()
 
     st.session_state.setdefault("appearance", "Colour")
-    apply_theme(
-        login_mode="user" not in st.session_state,
-        mode=st.session_state.appearance,
-    )
 
     if "user" not in st.session_state:
         login_page()
@@ -1364,7 +1375,7 @@ def main():
         show_badge(90)
         st.markdown(f"**{SCHOOL_NAME}**")
         st.write(f"👤 {user['full_name']} ({user['role']})")
-        st.radio("Appearance", ["Colour", "White", "Dark"], key="appearance")
+        st.radio("Appearance", ["Colour", "Dark"], key="appearance")
         if user["role"] == "admin":
             page = st.radio("Menu", ["Register Student", "Manage Students",
                                      "Transfer Students",
@@ -1383,6 +1394,8 @@ def main():
         if st.button("Log out"):
             del st.session_state.user
             st.rerun()
+
+    apply_theme(login_mode=False, mode=st.session_state.appearance)
 
     if page == "Register Student":
         admin_register_student()
