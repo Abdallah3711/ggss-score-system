@@ -654,6 +654,10 @@ def teacher_enter_scores(user):
             "student_id")["score"]
         sheet[assessment] = pd.to_numeric(
             sheet["Student ID"].map(scores), errors="coerce")
+    editor_scope = f"{session}_{term}_{choice}"
+    revision_key = f"score_editor_revision_{editor_scope}"
+    notice_key = f"score_saved_notice_{editor_scope}"
+    revision = st.session_state.get(revision_key, 0)
 
     st.caption(f"{class_name} | {subject} | Enter C.A. (max {ASSESSMENTS['CA']}) "
                f"and Examination (max {ASSESSMENTS['Examination']}) together. "
@@ -671,17 +675,30 @@ def teacher_enter_scores(user):
         hide_index=True,
         disabled=["Student ID", "Student Name"],
         column_config=column_config,
-        key=f"editor_{session}_{term}_{choice}",
+        key=f"editor_{editor_scope}_{revision}",
+    )
+    notice = st.session_state.pop(notice_key, None)
+    if notice:
+        st.success(notice)
+    missing_ca = int(edited["CA"].isna().sum())
+    missing_exam = int(edited["Examination"].isna().sum())
+    st.caption(
+        f"Not recorded: C.A. {missing_ca}/{len(edited)} students | "
+        f"Examination {missing_exam}/{len(edited)} students."
     )
 
     if st.button("Save Scores", type="primary"):
         batch = []
         now = datetime.now().strftime("%Y-%m-%d %H:%M")
         for assessment, max_score in ASSESSMENTS.items():
-            scored = edited.dropna(subset=[assessment])
-            if (scored[assessment] > max_score).any() or (scored[assessment] < 0).any():
+            values = edited[assessment]
+            if (values.dropna() > max_score).any() or (values.dropna() < 0).any():
                 st.error(f"{assessment} scores must be between 0 and {max_score}.")
                 return
+            changed = values.notna() & (
+                values.fillna(-1) != sheet[assessment].fillna(-1)
+            )
+            scored = edited.loc[changed]
             batch.extend(
                 (r["Student ID"], session, term, subject, assessment,
                  float(r[assessment]), user["username"], now)
@@ -692,7 +709,12 @@ def teacher_enter_scores(user):
                     DO UPDATE SET score=excluded.score,
                                   entered_by=excluded.entered_by,
                                   updated_on=excluded.updated_on""", batch)
-        st.success(f"Saved {len(batch)} score(s) for {subject}, {class_name}.")
+        st.session_state[revision_key] = revision + 1
+        st.session_state[notice_key] = (
+            f"Saved {len(batch)} new or updated score(s) for {subject}, {class_name}."
+            if batch else "No new or changed scores to save."
+        )
+        st.rerun()
 
 
 def change_password_page(user):

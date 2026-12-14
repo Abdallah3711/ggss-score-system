@@ -197,3 +197,92 @@ section[data-testid="stSidebar"] > div:first-child {
         background-size: cover, 82vw auto, cover;
     }
 }
+
+[data-testid="stMainBlockContainer"]:has(.st-key-login_view) {
+    padding-top: 3.25rem !important;
+    padding-bottom: 0.35rem !important;
+}
+
+.st-key-login_view [data-testid="stVerticalBlock"] {
+    gap: 0.45rem;
+}
+
+.st-key-login_view [data-testid="stRadio"] {
+    padding: 0.3rem 0.6rem;
+}
+
+.st-key-login_view img {
+    width: auto !important;
+    max-height: min(18vh, 132px);
+    object-fit: contain;
+}
+
+.st-key-login_view h1 {
+    margin: 0.1rem 0 0 !important;
+    padding: 0 !important;
+    font-size: 1.75rem !important;
+    line-height: 1.15;
+}
+
+.st-key-login_view h4 {
+    margin: 0.1rem 0 0.4rem !important;
+    font-size: 1rem !important;
+    line-height: 1.2;
+}
+
+.st-key-login_view [data-testid="stForm"] {
+    padding: 0.7rem 1rem 0.5rem;
+    border-radius: 14px;
+}
+
+@media (max-height: 700px) {
+    .st-key-login_view img {
+        max-height: 15vh;
+    }
+
+    .st-key-login_view [data-testid="stForm"] {
+        padding: 0.5rem 0.85rem 0.35rem;
+    }
+}
+
+@media (max-width: 640px) {
+    [data-testid="stMainBlockContainer"]:has(.st-key-login_view) {
+        padding-right: 0.75rem !important;
+        padding-left: 0.75rem !important;
+    }
+
+    .st-key-login_view img {
+        max-height: min(16vh, 105px);
+    }
+}
+
+@media (max-height: 500px) {
+    [data-testid="stMainBlockContainer"]:has(.st-key-login_view) {
+        padding-top: 2.8rem !important;
+        padding-bottom: 0 !important;
+    }
+
+    .st-key-login_view [data-testid="stVerticalBlock"] {
+        gap: 0.2rem;
+    }
+
+    .st-key-login_view [data-testid="stRadio"] {
+        padding: 0.1rem 0.45rem;
+    }
+
+    .st-key-login_view img {
+        max-height: 10vh;
+    }
+
+    .st-key-login_view h1 {
+        font-size: 1.5rem !important;
+    }
+
+    .st-key-login_view h4 {
+        margin-bottom: 0.2rem !important;
+    }
+
+    .st-key-login_view [data-testid="stForm"] {
+        padding: 0.3rem 0.65rem 0.2rem;
+    }
+}
